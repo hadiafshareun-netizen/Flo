@@ -5,6 +5,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.Image
+import com.journeyapps.barcodescanner.ScanContract
+import com.journeyapps.barcodescanner.ScanOptions
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -51,19 +53,22 @@ fun HomeScreen(st: AppState, eng: Engine, onOpenChat: () -> Unit) {
     val tr = LocalTr.current
     val ctx = LocalContext.current
 
-    // درخواست مجوزها (Wi-Fi Direct / موقعیت / حافظه) پیش از شروع اتصال
-    var pending by remember { mutableStateOf<(() -> Unit)?>(null) }
-    val permLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
-        if (Engine.hasEssential(ctx)) pending?.invoke() else eng.notice = tr["perm_needed"]
-        pending = null
+    // فهرست پیش‌نیازهای اتصال (مجوزها، وای‌فای، موقعیت، دوربین) که کاربر می‌تواند فعالشان کند
+    var gate by remember { mutableStateOf<Pair<List<Need>, () -> Unit>?>(null) }
+    fun withNeeds(needs: List<Need>, action: () -> Unit) { gate = needs to action }
+    val scanner = rememberLauncherForActivityResult(ScanContract()) { r ->
+        val txt = r.contents
+        if (txt != null) eng.joinByQr(txt)
     }
-    fun withPerms(action: () -> Unit) {
-        if (Engine.hasEssential(ctx)) { action(); return }
-        val missing = Engine.requiredPerms().filter {
-            ContextCompat.checkSelfPermission(ctx, it) != PackageManager.PERMISSION_GRANTED
-        }
-        pending = action
-        permLauncher.launch(missing.toTypedArray())
+    fun scan() {
+        val o = ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE)
+            .setPrompt(if (tr.rtl) "بارکد گوشی گیرنده را اسکن کنید" else "Scan the receiver's QR code")
+            .setBeepEnabled(false).setOrientationLocked(true).setCaptureActivity(PortraitCapture::class.java)
+        scanner.launch(o)
+    }
+    val base = listOf(Need.PERMS, Need.WIFI, Need.LOCATION)
+    gate?.let { g ->
+        RequirementsDialog(g.first, onReady = { gate = null; g.second() }, onDismiss = { gate = null })
     }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if (uris.isNotEmpty()) eng.sendFiles(uris)
@@ -95,9 +100,10 @@ fun HomeScreen(st: AppState, eng: Engine, onOpenChat: () -> Unit) {
             Avatar(st, 40.dp)
         }
 
-        Image(painterResource(R.drawable.hero), null,
-            Modifier.fillMaxWidth().padding(vertical = 8.dp).graphicsLayer { scaleX = pulse; scaleY = pulse },
-            contentScale = ContentScale.FillWidth)
+        Hologram(
+            when (eng.phase) { Engine.Phase.IDLE -> 0; Engine.Phase.CONNECTED -> 2; else -> 1 },
+            Modifier.fillMaxWidth().height(if (eng.phase == Engine.Phase.IDLE || eng.phase == Engine.Phase.CONNECTED) 290.dp else 210.dp)
+        )
 
         val title = when (eng.phase) {
             Engine.Phase.IDLE -> tr["ready"]
@@ -120,15 +126,32 @@ fun HomeScreen(st: AppState, eng: Engine, onOpenChat: () -> Unit) {
                 Text(tr["ready_sub"], color = c.sub, fontSize = 13.sp, textAlign = TextAlign.Center,
                     modifier = Modifier.fillMaxWidth().padding(bottom = 14.dp))
                 BigAction(SendBrush, Icons.Rounded.ArrowUpward, tr["join"], tr["join_sub"]) {
-                    withPerms { eng.startJoin() }
+                    withNeeds(base) { eng.startJoin() }
                 }
                 Spacer(Modifier.height(10.dp))
                 BigAction(RecvBrush, Icons.Rounded.ArrowDownward, tr["create"], tr["create_sub"]) {
-                    withPerms { eng.startHost() }
+                    withNeeds(base) { eng.startHost() }
+                }
+                Spacer(Modifier.height(10.dp))
+                OutlineBtn(if (tr.rtl) "اتصال سریع با اسکن بارکد" else "Quick connect: scan QR code") {
+                    withNeeds(listOf(Need.PERMS, Need.WIFI, Need.CAMERA)) { scan() }
                 }
             }
             Engine.Phase.HOSTING -> {
                 FCard(Modifier.fillMaxWidth()) {
+                    val qr = eng.qrPayload
+                    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                        if (qr != null) {
+                            Box(Modifier.clip(RoundedCornerShape(16.dp)).background(Color.White).padding(10.dp)) {
+                                QrCode(qr, Modifier.size(150.dp))
+                            }
+                            Text(if (tr.rtl) "بارکد را با گوشی فرستنده اسکن کنید" else "Scan this code with the sender phone",
+                                color = Cyan, fontSize = 13.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp))
+                        } else {
+                            Text(if (tr.rtl) "در حال ساخت بارکد..." else "Creating QR code...", color = c.sub, fontSize = 13.sp)
+                        }
+                    }
+                    Spacer(Modifier.height(10.dp))
                     Text(tr["host_hint"], color = c.sub, fontSize = 13.sp)
                     Text(eng.thisDevice.ifBlank { "—" }, color = Cyan, fontSize = 22.sp,
                         fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp))
@@ -155,6 +178,10 @@ fun HomeScreen(st: AppState, eng: Engine, onOpenChat: () -> Unit) {
                     }
                 }
                 Spacer(Modifier.height(10.dp))
+                OutlineBtn(if (tr.rtl) "اسکن بارکد" else "Scan QR code") {
+                    withNeeds(listOf(Need.PERMS, Need.WIFI, Need.CAMERA)) { scan() }
+                }
+                Spacer(Modifier.height(8.dp))
                 GradBtn(SendBrush, Modifier.fillMaxWidth(), { eng.refresh() }) {
                     Spacer(Modifier.weight(1f))
                     Icon(Icons.Rounded.Refresh, null, tint = Color.White)

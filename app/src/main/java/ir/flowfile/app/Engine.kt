@@ -10,7 +10,13 @@ import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.location.LocationManager
 import android.media.MediaScannerConnection
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.net.Uri
+import android.net.wifi.WifiConfiguration
+import android.net.wifi.WifiNetworkSpecifier
 import android.net.wifi.WifiManager
 import android.net.wifi.WpsInfo
 import android.net.wifi.p2p.WifiP2pConfig
@@ -89,6 +95,12 @@ class Engine private constructor(private val app: Context, private val st: AppSt
     val members = mutableStateListOf<String>()
     val messages = mutableStateListOf<Msg>()
     val transfers = mutableStateListOf<Transfer>()
+
+    /** متن بارکدی که گوشی گیرنده نشان می‌دهد */
+    var qrPayload by mutableStateOf<String?>(null)
+        private set
+    @Volatile private var viaQr = false
+    private var netCb: ConnectivityManager.NetworkCallback? = null
 
     private val ui = Handler(Looper.getMainLooper())
     private val pool = Executors.newCachedThreadPool()
@@ -185,11 +197,12 @@ class Engine private constructor(private val app: Context, private val st: AppSt
         if (info.groupFormed) {
             if (info.isGroupOwner) {
                 startServer()
+                if (isHost) loadQr(info.groupOwnerAddress?.hostAddress ?: "192.168.49.1", 0)
             } else {
                 val h = info.groupOwnerAddress?.hostAddress
                 if (h != null) connectToOwner(h)
             }
-        } else if (!isHost && phase == Phase.CONNECTED) {
+        } else if (!isHost && !viaQr && phase == Phase.CONNECTED) {
             closeConns()
         }
     }
@@ -252,6 +265,7 @@ class Engine private constructor(private val app: Context, private val st: AppSt
         if (phase != Phase.IDLE) return
         if (!precheck()) return
         isHost = false
+        viaQr = false
         ensureInit()
         resetSession()
         phase = Phase.SEARCHING
@@ -331,6 +345,115 @@ class Engine private constructor(private val app: Context, private val st: AppSt
         }, 45000)
     }
 
+    // ------------------------------------------------------------------ اتصال با بارکد
+
+    @SuppressLint("MissingPermission")
+    private fun loadQr(ip: String, attempt: Int) {
+        val m = mgr ?: return
+        val ch = channel ?: return
+        try {
+            m.requestGroupInfo(ch) { g ->
+                val pass = g?.passphrase
+                val ssid = g?.networkName
+                if (g != null && g.isGroupOwner && !pass.isNullOrEmpty() && !ssid.isNullOrEmpty()) {
+                    val nm = st.displayName.replace("|", " ")
+                    ui.post { qrPayload = "FF1|$ssid|$pass|$ip|$PORT|$nm" }
+                } else if (attempt < 8 && phase == Phase.HOSTING) {
+                    ui.postDelayed({ loadQr(ip, attempt + 1) }, 1000)
+                }
+            }
+        } catch (_: SecurityException) { }
+    }
+
+    /** اتصال به گوشی گیرنده با اسکن بارکد (بدون پیام دعوت) */
+    fun joinByQr(text: String) {
+        notice = null
+        val p = text.trim().split("|")
+        if (p.size < 6 || p[0] != "FF1") {
+            notice = T("این بارکد مربوط به فلوفایل نیست", "This is not a FlowFile code")
+            return
+        }
+        if (phase != Phase.IDLE && phase != Phase.SEARCHING) return
+        if (!precheck()) return
+        val ssid = p[1]; val pass = p[2]; val ip = p[3]
+        val port = p[4].toIntOrNull() ?: PORT
+        if (phase == Phase.SEARCHING) teardownP2p()
+        isHost = false
+        viaQr = true
+        resetSession()
+        phase = Phase.CONNECTING
+        startKeep()
+        if (Build.VERSION.SDK_INT >= 29) connectSpecifier(ssid, pass, ip, port)
+        else connectLegacy(ssid, pass, ip, port)
+    }
+
+    private fun connectSpecifier(ssid: String, pass: String, ip: String, port: Int) {
+        if (Build.VERSION.SDK_INT < 29) return
+        val cm = app.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        val spec = WifiNetworkSpecifier.Builder().setSsid(ssid).setWpa2Passphrase(pass).build()
+        val req = NetworkRequest.Builder()
+            .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+            .removeCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            .setNetworkSpecifier(spec).build()
+        val cb = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                try { cm.bindProcessToNetwork(network) } catch (_: Exception) { }
+                ui.post { connectToOwner(ip, port, network) }
+            }
+            override fun onUnavailable() {
+                ui.post {
+                    if (phase == Phase.CONNECTING) fail(T("به وای‌فای گوشی گیرنده وصل نشد. دوباره بارکد را اسکن کنید.",
+                        "Could not join the receiver's Wi-Fi. Scan the code again."))
+                }
+            }
+            override fun onLost(network: Network) { ui.post { if (viaQr) closeConns() } }
+        }
+        netCb = cb
+        try { cm.requestNetwork(req, cb, ui, 60000) }
+        catch (e: Exception) { fail(T("اتصال ناموفق بود", "Connection failed")) }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun connectLegacy(ssid: String, pass: String, ip: String, port: Int) {
+        val wm = app.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
+        val conf = WifiConfiguration().apply {
+            SSID = "\"$ssid\""
+            preSharedKey = "\"$pass\""
+            allowedKeyManagement.set(WifiConfiguration.KeyMgmt.WPA_PSK)
+        }
+        val id = wm.addNetwork(conf)
+        if (id < 0) { fail(T("اتصال به وای‌فای ناموفق بود", "Could not add the Wi-Fi network")); return }
+        wm.disconnect(); wm.enableNetwork(id, true); wm.reconnect()
+        pool.execute {
+            var ok = false
+            for (i in 0 until 50) {
+                val ci = wm.connectionInfo
+                if (ci != null && ci.ssid == "\"$ssid\"" && ci.ipAddress != 0) { ok = true; break }
+                try { Thread.sleep(500) } catch (_: InterruptedException) { }
+            }
+            if (!ok) { ui.post { if (phase == Phase.CONNECTING) fail(T("به وای‌فای گوشی گیرنده وصل نشد", "Could not join the receiver's Wi-Fi")) }; return@execute }
+            try {
+                val cm = app.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+                for (n in cm.allNetworks) {
+                    val c = cm.getNetworkCapabilities(n)
+                    if (c != null && c.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) { cm.bindProcessToNetwork(n); break }
+                }
+            } catch (_: Exception) { }
+            ui.post { connectToOwner(ip, port, null) }
+        }
+    }
+
+    private fun releaseNet() {
+        try {
+            val cm = app.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+            netCb?.let { try { cm.unregisterNetworkCallback(it) } catch (_: Exception) { } }
+            cm.bindProcessToNetwork(null)
+        } catch (_: Exception) { }
+        netCb = null
+        viaQr = false
+        qrPayload = null
+    }
+
     /** توقف، لغو یا قطع اتصال */
     fun stop() {
         val list = conns.toList()
@@ -340,6 +463,7 @@ class Engine private constructor(private val app: Context, private val st: AppSt
             try { srv?.close() } catch (_: Exception) { }
         }
         teardownP2p()
+        releaseNet()
         resetSessionState()
         isHost = false
         phase = Phase.IDLE
@@ -348,6 +472,7 @@ class Engine private constructor(private val app: Context, private val st: AppSt
 
     private fun fail(msg: String) {
         teardownP2p()
+        releaseNet()
         resetSession()
         isHost = false
         phase = Phase.IDLE
@@ -370,6 +495,7 @@ class Engine private constructor(private val app: Context, private val st: AppSt
     }
 
     private fun resetSessionState() {
+        qrPayload = null
         members.clear()
         messages.clear()
         peers.clear()
@@ -420,7 +546,7 @@ class Engine private constructor(private val app: Context, private val st: AppSt
         }
     }
 
-    private fun connectToOwner(host: String) {
+    private fun connectToOwner(host: String, port: Int = PORT, net: Network? = null) {
         if (clientStarted) return
         clientStarted = true
         pool.execute {
@@ -428,8 +554,8 @@ class Engine private constructor(private val app: Context, private val st: AppSt
             for (i in 0 until 20) {
                 if (!clientStarted) return@execute
                 try {
-                    val s = Socket()
-                    s.connect(InetSocketAddress(host, PORT), 3000)
+                    val s = net?.socketFactory?.createSocket() ?: Socket()
+                    s.connect(InetSocketAddress(host, port), 3000)
                     newConn(s)
                     ok = true
                     break

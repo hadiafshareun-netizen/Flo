@@ -15,6 +15,8 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -65,18 +67,29 @@ fun MeScreen(st: AppState) {
         MenuRow(Icons.Rounded.LightMode, tr["theme"], tr[st.theme]) { dialog = "theme" }
         MenuRow(Icons.Rounded.Info, tr["about"], "") { dialog = "about" }
         Spacer(Modifier.height(8.dp))
+        val eng = remember { Engine.get(ctx) }
+        var si by remember { mutableStateOf<StorageInfo?>(null) }
+        val doneCount = eng.transfers.count { it.status == 2 }
+        LaunchedEffect(doneCount) { si = withContext(Dispatchers.IO) { readStorage(ctx) } }
         FCard(Modifier.fillMaxWidth()) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Rounded.Storage, null, tint = Cyan, modifier = Modifier.size(36.dp))
                 Spacer(Modifier.width(12.dp))
                 Column {
                     Text(tr["storage"], color = c.text, fontWeight = FontWeight.Bold)
-                    Text(tr.n("2.4 ${tr["of"]} 10 ${tr["gb"]}"), color = c.sub, fontSize = 12.sp)
+                    val x = si
+                    if (x != null) {
+                        Text(tr.n("${fmtSize(x.used)} ${tr["of"]} ${fmtSize(x.total)}") + (if (tr.rtl) " پر است" else " used"),
+                            color = c.sub, fontSize = 12.sp)
+                        Text(tr.n((if (tr.rtl) "آزاد: " else "Free: ") + fmtSize(x.free) + "  •  FlowFile: " + fmtSize(x.app)),
+                            color = c.sub, fontSize = 12.sp)
+                    }
                 }
             }
             Spacer(Modifier.height(8.dp))
+            val frac = si?.let { if (it.total > 0) it.used.toFloat() / it.total else 0f } ?: 0f
             Box(Modifier.fillMaxWidth().height(8.dp).clip(CircleShape).background(c.card2)) {
-                Box(Modifier.fillMaxWidth(0.24f).fillMaxHeight().clip(CircleShape).background(SendBrush)) }
+                Box(Modifier.fillMaxWidth(frac.coerceIn(0.01f, 1f)).fillMaxHeight().clip(CircleShape).background(SendBrush)) }
         }
     }
     when (dialog) {
