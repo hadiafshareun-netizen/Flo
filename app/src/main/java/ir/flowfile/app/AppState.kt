@@ -23,9 +23,9 @@ class AppState(private val ctx: Context) {
         private set
     val messages = mutableStateListOf<Msg>()
 
-    fun setName(v: String) { name = v.trim(); sp.edit().putString("name", name).apply() }
-    fun setLang(v: String) { lang = v; sp.edit().putString("lang", v).apply() }
-    fun setTheme(v: String) { theme = v; sp.edit().putString("theme", v).apply() }
+    fun updateName(v: String) { name = v.trim(); sp.edit().putString("name", name).apply() }
+    fun updateLang(v: String) { lang = v; sp.edit().putString("lang", v).apply() }
+    fun updateTheme(v: String) { theme = v; sp.edit().putString("theme", v).apply() }
 
     fun setPhoto(uri: Uri) {
         try {

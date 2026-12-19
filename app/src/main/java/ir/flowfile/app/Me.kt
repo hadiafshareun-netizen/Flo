@@ -88,12 +88,12 @@ fun MeScreen(st: AppState) {
                     OutlinedTextField(v, { v = it.take(24) }, singleLine = true,
                         colors = OutlinedTextFieldDefaults.colors(focusedTextColor = c.text, unfocusedTextColor = c.text))
                     Text(tr["name_hint"], color = c.sub, fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp)) } },
-                confirmButton = { TextButton({ st.setName(v); dialog = "" }) { Text(tr["ok"], color = Cyan) } })
+                confirmButton = { TextButton({ st.updateName(v); dialog = "" }) { Text(tr["ok"], color = Cyan) } })
         }
         "lang" -> Choice(tr["language"], listOf("fa" to tr["fa"], "en" to tr["en"]), st.lang,
-            { st.setLang(it); dialog = "" }) { dialog = "" }
+            { st.updateLang(it); dialog = "" }) { dialog = "" }
         "theme" -> Choice(tr["theme"], listOf("dark" to tr["dark"], "light" to tr["light"], "auto" to tr["auto"]),
-            st.theme, { st.setTheme(it); dialog = "" }) { dialog = "" }
+            st.theme, { st.updateTheme(it); dialog = "" }) { dialog = "" }
         "about" -> AlertDialog(onDismissRequest = { dialog = "" }, containerColor = c.card,
             title = { Text(tr["about"], color = c.text) }, text = { Text(tr["about_text"], color = c.sub) },
             confirmButton = { TextButton({ dialog = "" }) { Text(tr["close"], color = Cyan) } })
