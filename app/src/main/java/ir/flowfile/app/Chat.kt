@@ -28,32 +28,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import java.text.SimpleDateFormat
-import java.util.*
-
-@Composable
-fun ChatListScreen(onOpen: () -> Unit) {
-    val c = LocalC.current
-    val tr = LocalTr.current
-    Column(Modifier.fillMaxSize().padding(16.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(tr["chats"], color = c.text, fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-            Icon(Icons.Rounded.GroupAdd, tr["new_group"], tint = Cyan)
-        }
-        Spacer(Modifier.height(12.dp))
-        FCard(Modifier.fillMaxWidth().clickable { onOpen() }) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                DeviceAvatar(48)
-                Spacer(Modifier.width(12.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(tr["nearby"], color = c.text, fontWeight = FontWeight.Bold)
-                    Text(tr["online"], color = Green, fontSize = 12.sp)
-                }
-            }
-        }
-        Text(tr["chat_note"], color = c.sub, fontSize = 12.sp, modifier = Modifier.padding(top = 14.dp))
-    }
-}
 
 @Composable
 fun DeviceAvatar(size: Int) {
@@ -63,22 +37,52 @@ fun DeviceAvatar(size: Int) {
 }
 
 @Composable
-fun ConversationScreen(st: AppState, onBack: () -> Unit) {
+fun ChatListScreen(eng: Engine, onOpen: () -> Unit) {
     val c = LocalC.current
     val tr = LocalTr.current
-    // پیام‌های نمونه برای نمایش طراحی (بعداً با پیام‌های واقعی جایگزین می‌شود)
-    LaunchedEffect(Unit) {
-        if (st.messages.isEmpty()) {
-            st.messages.add(Msg(tr["m1"], true, "10:18"))
-            st.messages.add(Msg(tr["m2"], false, "10:20"))
-            st.messages.add(Msg("", false, "10:21", tr["f2"], "2.4 MB"))
-            st.messages.add(Msg(tr["m3"], true, "10:22"))
+    val fa = tr.rtl
+    Column(Modifier.fillMaxSize().padding(16.dp)) {
+        Text(tr["chats"], color = c.text, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(12.dp))
+        if (eng.phase == Engine.Phase.CONNECTED) {
+            FCard(Modifier.fillMaxWidth().clickable { onOpen() }) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    DeviceAvatar(48)
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(eng.members.joinToString("، "), color = c.text, fontWeight = FontWeight.Bold)
+                        val last = eng.messages.lastOrNull()
+                        Text(
+                            last?.let { if (it.fileName != null) "📎 " + it.fileName else it.text } ?: tr["online"],
+                            color = c.sub, fontSize = 12.sp, maxLines = 1
+                        )
+                    }
+                }
+            }
+        } else {
+            Text(
+                if (fa) "برای گفتگو، اول از صفحه «خانه» دو گوشی را وصل کنید."
+                else "To chat, first connect two phones from Home.",
+                color = c.sub, fontSize = 14.sp
+            )
         }
+        Text(tr["chat_note"], color = c.sub, fontSize = 12.sp, modifier = Modifier.padding(top = 14.dp))
     }
+}
+
+@Composable
+fun ConversationScreen(st: AppState, eng: Engine, onBack: () -> Unit) {
+    val c = LocalC.current
+    val tr = LocalTr.current
     var text by remember { mutableStateOf("") }
     val list = rememberLazyListState()
-    LaunchedEffect(st.messages.size) { if (st.messages.isNotEmpty()) list.animateScrollToItem(st.messages.size - 1) }
+    val msgs = eng.messages
+    LaunchedEffect(msgs.size) { if (msgs.isNotEmpty()) list.animateScrollToItem(msgs.size - 1) }
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    val picker = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris -> if (uris.isNotEmpty()) eng.sendFiles(uris) }
+
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.AutoMirrored.Rounded.ArrowBack, null, tint = c.text,
@@ -86,18 +90,15 @@ fun ConversationScreen(st: AppState, onBack: () -> Unit) {
             DeviceAvatar(42)
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
-                Text(tr["nearby"], color = c.text, fontWeight = FontWeight.Bold)
+                Text(eng.members.joinToString("، ").ifBlank { "—" }, color = c.text, fontWeight = FontWeight.Bold)
                 Text("● " + tr["online"], color = Green, fontSize = 12.sp)
             }
-            Icon(Icons.Rounded.Call, null, tint = Cyan, modifier = Modifier.padding(horizontal = 8.dp))
-            Icon(Icons.Rounded.Videocam, null, tint = Cyan, modifier = Modifier.padding(horizontal = 8.dp))
-            Icon(Icons.Rounded.Info, null, tint = Cyan, modifier = Modifier.padding(horizontal = 8.dp))
         }
         Text(tr["chat_note"], color = c.sub, fontSize = 11.sp,
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
         LazyColumn(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp), list,
             verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            items(st.messages) { m ->
+            items(msgs.toList()) { m ->
                 // پیام‌های من همیشه سمت راست صفحه هستند
                 val align = if (m.mine) (if (rtl) Alignment.Start else Alignment.End)
                             else (if (rtl) Alignment.End else Alignment.Start)
@@ -106,25 +107,35 @@ fun ConversationScreen(st: AppState, onBack: () -> Unit) {
                     val bg = if (m.mine) Modifier.background(Brush.horizontalGradient(listOf(Cyan, Blue)), shape)
                              else Modifier.background(c.card2, shape)
                     Box(Modifier.widthIn(max = 280.dp).then(bg).padding(horizontal = 14.dp, vertical = 10.dp)) {
-                        if (m.fileName != null) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Box(Modifier.size(44.dp).clip(RoundedCornerShape(10.dp)).background(Color(0xFFFF4D67)),
-                                    contentAlignment = Alignment.Center) { Text("FILE", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold) }
-                                Spacer(Modifier.width(10.dp))
-                                Column {
-                                    Text(m.fileName, color = c.text, fontWeight = FontWeight.Medium, fontSize = 14.sp)
-                                    Text(tr.n(m.fileSize ?: ""), color = c.sub, fontSize = 12.sp)
-                                    Text("✓ " + tr["received"], color = Green, fontSize = 12.sp)
+                        Column {
+                            if (!m.mine && m.from.isNotBlank() && eng.members.size > 1)
+                                Text(m.from, color = Cyan, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            if (m.fileName != null) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Box(Modifier.size(44.dp).clip(RoundedCornerShape(10.dp)).background(Color(0xFFFF4D67)),
+                                        contentAlignment = Alignment.Center) {
+                                        Icon(Icons.Rounded.Description, null, tint = Color.White) }
+                                    Spacer(Modifier.width(10.dp))
+                                    Column {
+                                        Text(m.fileName, color = if (m.mine) Color.White else c.text,
+                                            fontWeight = FontWeight.Medium, fontSize = 14.sp)
+                                        Text(tr.n(m.fileSize ?: ""), color = if (m.mine) Color.White.copy(alpha = .8f) else c.sub, fontSize = 12.sp)
+                                        Text(
+                                            if (m.mine) (if (tr.rtl) "✓ ارسال شد" else "✓ Sent")
+                                            else (if (tr.rtl) "✓ ذخیره شد در Download/FlowFile" else "✓ Saved to Download/FlowFile"),
+                                            color = if (m.mine) Color.White else Green, fontSize = 12.sp)
+                                    }
                                 }
-                            }
-                        } else Text(m.text, color = if (m.mine) Color.White else c.text, fontSize = 15.sp)
+                            } else Text(m.text, color = if (m.mine) Color.White else c.text, fontSize = 15.sp)
+                        }
                     }
                     Text(tr.n(m.time), color = c.sub, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
                 }
             }
         }
         Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Rounded.AttachFile, null, tint = Purple, modifier = Modifier.padding(end = 8.dp))
+            Icon(Icons.Rounded.AttachFile, null, tint = Purple,
+                modifier = Modifier.clip(CircleShape).clickable { picker.launch(arrayOf("*/*")) }.padding(8.dp))
             Box(Modifier.weight(1f).clip(RoundedCornerShape(24.dp)).background(c.card)
                 .padding(horizontal = 16.dp, vertical = 12.dp)) {
                 if (text.isEmpty()) Text(tr["type_msg"], color = c.sub, fontSize = 15.sp)
@@ -133,10 +144,7 @@ fun ConversationScreen(st: AppState, onBack: () -> Unit) {
             }
             Spacer(Modifier.width(8.dp))
             Box(Modifier.size(48.dp).clip(CircleShape).background(SendBrush).clickable {
-                if (text.isNotBlank()) {
-                    st.messages.add(Msg(text.trim(), true, SimpleDateFormat("HH:mm", Locale.US).format(Date())))
-                    text = ""
-                }
+                if (text.isNotBlank()) { eng.sendChat(text); text = "" }
             }, contentAlignment = Alignment.Center) {
                 Icon(Icons.AutoMirrored.Rounded.Send, null, tint = Color.White)
             }

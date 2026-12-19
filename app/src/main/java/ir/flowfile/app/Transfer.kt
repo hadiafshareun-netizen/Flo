@@ -2,13 +2,13 @@ package ir.flowfile.app
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -16,170 +16,136 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
+import java.util.Locale
 
-data class TFile(val key: String, val mb: Float, val icon: ImageVector, val color: Color)
-
-fun sizeText(mb: Float) = if (mb >= 1024) "%.2f GB".format(mb / 1024) else "%.0f MB".format(mb)
-
-@Composable
-fun TopBar(title: String, onBack: () -> Unit) {
-    val c = LocalC.current
-    Box(Modifier.fillMaxWidth().padding(12.dp), contentAlignment = Alignment.Center) {
-        Icon(Icons.AutoMirrored.Rounded.ArrowBack, null, tint = c.text,
-            modifier = Modifier.align(Alignment.CenterStart).clip(CircleShape).clickable { onBack() }.padding(6.dp))
-        Text(title, color = c.text, fontSize = 19.sp, fontWeight = FontWeight.Bold)
+private fun iconFor(name: String): Pair<ImageVector, Color> {
+    val e = name.substringAfterLast('.', "").lowercase(Locale.ROOT)
+    return when (e) {
+        "mp4", "mkv", "avi", "mov", "webm", "3gp" -> Icons.Rounded.PlayArrow to Blue
+        "jpg", "jpeg", "png", "gif", "webp", "heic" -> Icons.Rounded.Image to Cyan
+        "mp3", "m4a", "wav", "flac", "ogg", "aac" -> Icons.Rounded.MusicNote to Purple
+        "zip", "rar", "7z", "tar", "gz" -> Icons.Rounded.Archive to Color(0xFFFFA000)
+        "apk" -> Icons.Rounded.Android to Green
+        else -> Icons.Rounded.Description to Color(0xFFFF4D67)
     }
 }
 
-/** نمایش طراحی صفحه‌ی انتقال. فعلاً داده‌ها نمونه‌ی نمایشی هستند و بعداً به موتور انتقال واقعی وصل می‌شوند. */
 @Composable
-fun TransferScreen(isSend: Boolean, onBack: () -> Unit) {
+fun TransfersScreen(eng: Engine) {
     val c = LocalC.current
     val tr = LocalTr.current
-    val files = remember {
-        listOf(
-            TFile("f1", 1228f, Icons.Rounded.PlayArrow, Blue),
-            TFile("f2", 480f, Icons.Rounded.Image, Cyan),
-            TFile("f3", 92f, Icons.Rounded.MusicNote, Purple))
-    }
-    val total = files.sumOf { it.mb.toDouble() }.toFloat()
-    val speed = 12.5f
-    var sent by remember { mutableFloatStateOf(0f) }
-    var paused by remember { mutableStateOf(false) }
-    LaunchedEffect(paused) {
-        while (!paused && sent < total) { delay(100); sent = minOf(total, sent + 5f) }
-    }
-    var start = 0f; var idx = files.size - 1
-    run { var acc = 0f
-        for ((i, f) in files.withIndex()) { if (sent < acc + f.mb) { idx = i; start = acc; return@run }; acc += f.mb }
-        start = total - files.last().mb }
-    val cur = files[idx]
-    val curP = ((sent - start) / cur.mb).coerceIn(0f, 1f)
-    val totalP = (sent / total).coerceIn(0f, 1f)
-    val finished = sent >= total
-    val sec = ((total - sent) / speed).toInt()
+    val fa = tr.rtl
+    val list = eng.transfers.toList()
+    val lastBatch = list.maxOfOrNull { it.batch } ?: 0
+    val cur = list.filter { it.batch == lastBatch }
+    val total = cur.sumOf { it.size }
+    val done = cur.sumOf { if (it.status == 2) it.size else minOf(it.sent, it.size) }
+    val active = cur.any { it.status <= 1 }
+    val p = if (total > 0) (done.toFloat() / total).coerceIn(0f, 1f) else if (cur.isNotEmpty() && !active) 1f else 0f
 
-    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
-        TopBar(if (isSend) tr["sending"] else tr["receiving"], onBack)
-        FCard(Modifier.fillMaxWidth()) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(52.dp).clip(CircleShape).background(c.card2), contentAlignment = Alignment.Center) {
-                    Icon(Icons.Rounded.Smartphone, null, tint = Cyan, modifier = Modifier.size(28.dp)) }
-                Spacer(Modifier.width(12.dp))
-                Column {
-                    Text(tr["nearby"], color = c.text, fontWeight = FontWeight.Bold, fontSize = 17.sp)
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.size(8.dp).clip(CircleShape).background(Green)); Spacer(Modifier.width(5.dp))
-                        Text(tr["connected"], color = Green, fontSize = 12.sp)
-                    }
-                }
-            }
+    // سرعت: میانگین بایت‌های منتقل‌شده در هر ثانیه
+    var speed by remember { mutableLongStateOf(0L) }
+    val doneNow by rememberUpdatedState(list.sumOf { it.sent })
+    LaunchedEffect(Unit) {
+        var last = doneNow
+        while (true) {
+            delay(1000)
+            val n = doneNow
+            speed = (n - last).coerceAtLeast(0); last = n
         }
+    }
+    val remain = (total - done).coerceAtLeast(0)
+    val sec = if (speed > 0) remain / speed else 0
+
+    Column(Modifier.fillMaxSize().padding(16.dp)) {
+        Text(tr["transfers"], color = c.text, fontSize = 22.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(12.dp))
+        if (list.isEmpty()) {
+            Text(if (fa) "هنوز انتقالی انجام نشده. بعد از اتصال، فایل‌ها را از صفحه «خانه» بفرستید."
+                 else "No transfers yet. After connecting, send files from Home.", color = c.sub, fontSize = 14.sp)
+            return@Column
+        }
         FCard(Modifier.fillMaxWidth()) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)).background(cur.color),
-                            contentAlignment = Alignment.Center) { Icon(cur.icon, null, tint = Color.White) }
-                        Spacer(Modifier.width(10.dp))
-                        Column {
-                            Text(tr[cur.key], color = c.text, fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                            Text(tr.n(sizeText(cur.mb)), color = c.sub, fontSize = 12.sp)
+                    Text(if (active) (if (fa) "در حال انتقال..." else "Transferring...")
+                         else (if (fa) "انتقال کامل شد" else "Transfer complete"),
+                        color = Cyan, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                    Text(tr.n("${fmtSize(done)} / ${fmtSize(total)}"), color = c.sub, fontSize = 12.sp,
+                        modifier = Modifier.padding(top = 4.dp))
+                    if (active) {
+                        Row(Modifier.padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Rounded.Bolt, null, tint = Cyan, modifier = Modifier.size(18.dp))
+                            Text(tr.n("%.1f MB/s".format(Locale.US, speed / 1048576f)), color = c.text, fontSize = 14.sp,
+                                modifier = Modifier.padding(start = 4.dp))
+                        }
+                        Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Rounded.Schedule, null, tint = Purple, modifier = Modifier.size(18.dp))
+                            val eta = if (speed <= 0) "—" else if (sec >= 60) {
+                                if (fa) "حدود ${sec / 60 + 1} دقیقه" else "~${sec / 60 + 1} min"
+                            } else { if (fa) "حدود ${maxOf(sec, 1)} ثانیه" else "~${maxOf(sec, 1)} sec" }
+                            Text(tr.n(eta), color = c.text, fontSize = 14.sp, modifier = Modifier.padding(start = 4.dp))
                         }
                     }
-                    Text(if (finished) tr["done"] else tr["sending"] + "...", color = Cyan, fontSize = 13.sp,
-                        modifier = Modifier.padding(top = 10.dp))
                 }
-                // دایره: درصد کل انتقال (همه‌ی فایل‌ها)
+                // دایره: پیشرفت کل فایل‌های این دسته
                 Box(Modifier.size(104.dp), contentAlignment = Alignment.Center) {
                     Canvas(Modifier.fillMaxSize().padding(8.dp)) {
                         val sw = 11.dp.toPx()
                         drawArc(c.card2, 0f, 360f, false, style = Stroke(sw))
-                        drawArc(Brush.sweepGradient(listOf(Cyan, Blue, Purple, Cyan)), -90f, 360f * totalP, false,
+                        drawArc(Brush.sweepGradient(listOf(Cyan, Blue, Purple, Cyan)), -90f, 360f * p, false,
                             style = Stroke(sw, cap = StrokeCap.Round))
                     }
-                    Text(tr.n("${(totalP * 100).toInt()}%"), color = c.text, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                    Text(tr.n("${(p * 100).toInt()}%"), color = c.text, fontSize = 20.sp, fontWeight = FontWeight.Bold)
                 }
-            }
-            Spacer(Modifier.height(12.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Rounded.Bolt, null, tint = Cyan, modifier = Modifier.size(20.dp))
-                Text(tr.n("12.5 MB/s"), color = c.text, fontSize = 14.sp, modifier = Modifier.padding(start = 4.dp))
-                Spacer(Modifier.weight(1f))
-                Icon(Icons.Rounded.Schedule, null, tint = Purple, modifier = Modifier.size(20.dp))
-                val eta = if (finished) "—" else if (sec >= 60) tr["eta_min"].format(sec / 60 + 1) else tr["eta_sec"].format(sec.coerceAtLeast(1))
-                Text(tr.n(eta), color = c.text, fontSize = 14.sp, modifier = Modifier.padding(start = 4.dp))
-            }
-            Spacer(Modifier.height(10.dp))
-            // نوار: درصد همین فایل
-            Box(Modifier.fillMaxWidth().height(9.dp).clip(CircleShape).background(c.card2)) {
-                Box(Modifier.fillMaxWidth(curP).fillMaxHeight().clip(CircleShape).background(MainBrush))
-            }
-            Text(tr.n("${sizeText((sent - start).coerceAtLeast(0f).coerceAtMost(cur.mb))} / ${sizeText(cur.mb)}"),
-                color = c.sub, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
-            Spacer(Modifier.height(12.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                GradBtn(SendBrush, Modifier.weight(1f), { if (finished) onBack() else paused = !paused }) {
-                    Spacer(Modifier.weight(1f))
-                    Icon(if (paused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause, null, tint = Color.White)
-                    Text(if (finished) tr["back"] else if (paused) tr["resume"] else tr["pause"], color = Color.White,
-                        fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 6.dp))
-                    Spacer(Modifier.weight(1f))
-                }
-                Box(Modifier.weight(1f).clip(RoundedCornerShape(22.dp)).border(1.dp, c.line, RoundedCornerShape(22.dp))
-                    .clickable { onBack() }.padding(vertical = 16.dp), contentAlignment = Alignment.Center) {
-                    Text(tr["cancel"], color = c.sub, fontWeight = FontWeight.Medium) }
             }
         }
         Spacer(Modifier.height(12.dp))
-        FCard(Modifier.fillMaxWidth()) {
-            Text(tr["queue"], color = c.text, fontWeight = FontWeight.Bold, modifier = Modifier.padding(bottom = 8.dp))
-            files.forEachIndexed { i, f ->
-                if (i > idx) {
-                    Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.size(40.dp).clip(RoundedCornerShape(10.dp)).background(f.color.copy(alpha = 0.85f)),
-                            contentAlignment = Alignment.Center) { Icon(f.icon, null, tint = Color.White, modifier = Modifier.size(22.dp)) }
+        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(list.reversed(), key = { it.uid }) { t ->
+                val (icon, col) = iconFor(t.name)
+                val fp = if (t.size > 0) (t.sent.toFloat() / t.size).coerceIn(0f, 1f) else if (t.status == 2) 1f else 0f
+                FCard(Modifier.fillMaxWidth()) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)).background(col),
+                            contentAlignment = Alignment.Center) { Icon(icon, null, tint = Color.White) }
                         Spacer(Modifier.width(10.dp))
                         Column(Modifier.weight(1f)) {
-                            Text(tr[f.key], color = c.text, fontSize = 14.sp)
-                            Text(tr.n(sizeText(f.mb)), color = c.sub, fontSize = 12.sp)
+                            Text(t.name, color = c.text, fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 1)
+                            val dir = if (t.outgoing) (if (fa) "ارسال به " else "To ") else (if (fa) "دریافت از " else "From ")
+                            Text(tr.n("${fmtSize(t.size)} • $dir${t.peer}"), color = c.sub, fontSize = 12.sp, maxLines = 1)
                         }
-                        Icon(Icons.Rounded.Schedule, null, tint = c.sub)
+                        if (t.status <= 1) {
+                            if (t.outgoing) Icon(if (t.paused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause, null, tint = Cyan,
+                                modifier = Modifier.clip(CircleShape).clickable { eng.togglePause(t) }.padding(6.dp))
+                            Icon(Icons.Rounded.Close, null, tint = c.sub,
+                                modifier = Modifier.clip(CircleShape).clickable { eng.cancel(t) }.padding(6.dp))
+                        } else {
+                            val (txt, tc) = when (t.status) {
+                                2 -> (if (fa) "انجام شد" else "Done") to Green
+                                3 -> (if (fa) "ناموفق" else "Failed") to Color(0xFFFF4D67)
+                                else -> (if (fa) "لغو شد" else "Cancelled") to c.sub
+                            }
+                            Text(txt, color = tc, fontSize = 12.sp)
+                        }
                     }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-fun TransfersScreen() {
-    val c = LocalC.current
-    val tr = LocalTr.current
-    Column(Modifier.fillMaxSize().padding(16.dp)) {
-        Text(tr["transfers"], color = c.text, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-        Spacer(Modifier.height(12.dp))
-        FCard(Modifier.fillMaxWidth()) {
-            Text(tr["no_hist"], color = c.text, fontWeight = FontWeight.Bold)
-            Text(tr["demo"], color = c.sub, fontSize = 12.sp, modifier = Modifier.padding(bottom = 8.dp))
-            listOf("f1" to 1228f, "f2" to 480f, "f3" to 92f).forEach { (k, mb) ->
-                Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Rounded.CheckCircle, null, tint = Green)
-                    Spacer(Modifier.width(10.dp))
-                    Column { Text(tr[k], color = c.text, fontSize = 14.sp); Text(tr.n(sizeText(mb)), color = c.sub, fontSize = 12.sp) }
+                    if (t.status <= 1) {
+                        Spacer(Modifier.height(10.dp))
+                        Box(Modifier.fillMaxWidth().height(8.dp).clip(CircleShape).background(c.card2)) {
+                            Box(Modifier.fillMaxWidth(fp).fillMaxHeight().clip(CircleShape).background(MainBrush))
+                        }
+                        Text(tr.n("${fmtSize(t.sent)} / ${fmtSize(t.size)}" + if (t.paused) (if (fa) "  (مکث)" else "  (paused)") else ""),
+                            color = c.sub, fontSize = 11.sp, modifier = Modifier.padding(top = 4.dp))
+                    }
                 }
             }
         }

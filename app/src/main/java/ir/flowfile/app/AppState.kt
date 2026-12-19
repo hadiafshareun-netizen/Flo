@@ -3,15 +3,18 @@ package ir.flowfile.app
 import android.content.Context
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.os.Build
 import androidx.compose.runtime.*
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import java.io.File
 
-data class Msg(val text: String, val mine: Boolean, val time: String,
-               val fileName: String? = null, val fileSize: String? = null)
+data class Msg(
+    val text: String, val mine: Boolean, val time: String,
+    val fileName: String? = null, val fileSize: String? = null, val from: String = ""
+)
 
-class AppState(private val ctx: Context) {
+class AppState private constructor(private val ctx: Context) {
     private val sp = ctx.getSharedPreferences("flowfile", Context.MODE_PRIVATE)
     var name by mutableStateOf(sp.getString("name", "") ?: "")
         private set
@@ -21,7 +24,10 @@ class AppState(private val ctx: Context) {
         private set
     var photo by mutableStateOf<ImageBitmap?>(load())
         private set
-    val messages = mutableStateListOf<Msg>()
+
+    /** نامی که به دستگاه مقابل نشان داده می‌شود */
+    val displayName: String
+        get() = name.ifBlank { Build.MODEL ?: "FlowFile" }
 
     fun updateName(v: String) { name = v.trim(); sp.edit().putString("name", name).apply() }
     fun updateLang(v: String) { lang = v; sp.edit().putString("lang", v).apply() }
@@ -40,5 +46,12 @@ class AppState(private val ctx: Context) {
         if (!f.exists()) return null
         val o = BitmapFactory.Options().apply { inSampleSize = 2 }
         return BitmapFactory.decodeFile(f.path, o)?.asImageBitmap()
+    }
+
+    companion object {
+        @Volatile private var inst: AppState? = null
+        fun get(c: Context): AppState = inst ?: synchronized(this) {
+            inst ?: AppState(c.applicationContext).also { inst = it }
+        }
     }
 }
