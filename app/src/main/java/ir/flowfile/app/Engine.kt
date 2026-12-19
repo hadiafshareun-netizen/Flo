@@ -65,7 +65,7 @@ private const val T_CHUNK = 4
 private const val T_END = 5
 private const val T_CANCEL = 6
 private const val T_BYE = 7
-private const val CHUNK = 1 shl 18 // 256KB
+private const val CHUNK = 1 shl 19 // 512KB
 
 data class Peer(val name: String, val address: String, val isOwner: Boolean)
 
@@ -236,11 +236,34 @@ class Engine private constructor(private val app: Context, private val st: AppSt
     private fun createGroup() {
         val m = mgr ?: return
         val ch = channel ?: return
+        val l = object : WifiP2pManager.ActionListener {
+            override fun onSuccess() { ui.postDelayed({ requestInfo() }, 800) }
+            override fun onFailure(reason: Int) { createPlainGroup() }
+        }
+        try {
+            if (Build.VERSION.SDK_INT >= 29) {
+                // گروه روی باند ۵ گیگاهرتز: سرعت چندین برابر باند ۲.۴
+                val chars = "abcdefghjkmnpqrstuvwxyz23456789"
+                fun rnd(n: Int) = (1..n).map { chars.random() }.joinToString("")
+                val cfg = WifiP2pConfig.Builder()
+                    .setNetworkName("DIRECT-FF-" + rnd(4))
+                    .setPassphrase(rnd(10))
+                    .setGroupOperatingBand(WifiP2pConfig.GROUP_OWNER_BAND_5GHZ)
+                    .build()
+                m.createGroup(ch, cfg, l)
+            } else createPlainGroup()
+        } catch (e: SecurityException) {
+            fail(T("مجوز لازم داده نشده است", "Permission missing"))
+        } catch (e: Exception) { createPlainGroup() }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun createPlainGroup() {
+        val m = mgr ?: return
+        val ch = channel ?: return
         try {
             m.createGroup(ch, object : WifiP2pManager.ActionListener {
-                override fun onSuccess() {
-                    ui.postDelayed({ requestInfo() }, 800)
-                }
+                override fun onSuccess() { ui.postDelayed({ requestInfo() }, 800) }
                 override fun onFailure(reason: Int) {
                     fail(T("ساخت اتصال ناموفق بود (کد $reason). وای‌فای را خاموش و روشن کنید.",
                         "Could not create the link (code $reason). Toggle Wi-Fi and retry."))
@@ -513,7 +536,7 @@ class Engine private constructor(private val app: Context, private val st: AppSt
         try {
             val wm = app.getSystemService(Context.WIFI_SERVICE) as WifiManager
             if (wifiLock == null) {
-                wifiLock = wm.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "flowfile")
+                wifiLock = wm.createWifiLock(if (Build.VERSION.SDK_INT >= 29) WifiManager.WIFI_MODE_FULL_LOW_LATENCY else WifiManager.WIFI_MODE_FULL_HIGH_PERF, "flowfile")
             }
             wifiLock?.let { if (!it.isHeld) it.acquire() }
         } catch (_: Exception) { }
@@ -572,8 +595,8 @@ class Engine private constructor(private val app: Context, private val st: AppSt
     private fun newConn(s: Socket) {
         try {
             s.tcpNoDelay = true
-            s.sendBufferSize = 1 shl 20
-            s.receiveBufferSize = 1 shl 20
+            s.sendBufferSize = 4 shl 20
+            s.receiveBufferSize = 4 shl 20
             s.keepAlive = true
         } catch (_: Exception) { }
         val c = Conn(s)
