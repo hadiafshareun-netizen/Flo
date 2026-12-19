@@ -98,13 +98,6 @@ private fun DrawScope.drawHolo(t: Float, accent: Color, state: Int) {
                 style = Stroke(3f))
         }
     }
-    // --- ستون نور
-    val cone = Path().apply {
-        moveTo(cx - r * 0.55f, baseY); lineTo(cx + r * 0.55f, baseY)
-        lineTo(cx + r * 0.18f, cy); lineTo(cx - r * 0.18f, cy); close()
-    }
-    drawPath(cone, Brush.verticalGradient(listOf(Color.Transparent, accent.copy(alpha = 0.28f)), cy, baseY))
-
     // --- درخشش مرکز
     drawCircle(Brush.radialGradient(listOf(accent.copy(alpha = 0.55f), Purple.copy(alpha = 0.25f), Color.Transparent),
         Offset(cx, cy), r * 0.9f), r * 0.9f, Offset(cx, cy))

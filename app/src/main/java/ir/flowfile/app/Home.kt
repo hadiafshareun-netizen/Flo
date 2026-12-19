@@ -48,7 +48,7 @@ fun Avatar(st: AppState, size: Dp) {
 }
 
 @Composable
-fun HomeScreen(st: AppState, eng: Engine, onOpenChat: () -> Unit) {
+fun HomeScreen(st: AppState, eng: Engine, onPick: () -> Unit, onOpenChat: () -> Unit) {
     val c = LocalC.current
     val tr = LocalTr.current
     val ctx = LocalContext.current
@@ -204,7 +204,7 @@ fun HomeScreen(st: AppState, eng: Engine, onOpenChat: () -> Unit) {
                 }
                 Spacer(Modifier.height(12.dp))
                 BigAction(SendBrush, Icons.Rounded.ArrowUpward, tr["send_files"], tr["send_sub"]) {
-                    picker.launch(arrayOf("*/*"))
+                    onPick()
                 }
                 Spacer(Modifier.height(10.dp))
                 BigAction(RecvBrush, Icons.Rounded.ChatBubble, tr["open_chat"], tr["chat_note"]) { onOpenChat() }

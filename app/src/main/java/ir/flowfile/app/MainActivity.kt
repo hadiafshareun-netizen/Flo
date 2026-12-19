@@ -45,24 +45,26 @@ fun FlowApp(st: AppState, eng: Engine) {
     CompositionLocalProvider(LocalC provides c, LocalTr provides tr, LocalLayoutDirection provides dir) {
         var tab by remember { mutableIntStateOf(0) }
         var chatOpen by remember { mutableStateOf(false) }
+        var pickerOpen by remember { mutableStateOf(false) }
         // اگر اتصال قطع شد، صفحه‌ی گفتگو بسته شود
-        LaunchedEffect(eng.phase) { if (eng.phase != Engine.Phase.CONNECTED) chatOpen = false }
+        LaunchedEffect(eng.phase) { if (eng.phase != Engine.Phase.CONNECTED) { chatOpen = false; pickerOpen = false } }
         // وقتی انتقال فایل شروع شد، صفحه انتقال‌ها نشان داده شود
-        LaunchedEffect(eng.transfers.size) { if (eng.transfers.isNotEmpty() && !chatOpen) tab = 2 }
-        BackHandler(enabled = chatOpen || tab != 0) {
-            if (chatOpen) chatOpen = false else tab = 0
+        LaunchedEffect(eng.transfers.size) { if (eng.transfers.isNotEmpty() && !chatOpen) { tab = 2; pickerOpen = false } }
+        BackHandler(enabled = pickerOpen || chatOpen || tab != 0) {
+            if (pickerOpen) pickerOpen = false else if (chatOpen) chatOpen = false else tab = 0
         }
         Column(Modifier.fillMaxSize().background(c.bg).systemBarsPadding().imePadding()) {
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 when {
+                    pickerOpen -> FilePickerScreen(eng) { pickerOpen = false }
                     chatOpen -> ConversationScreen(st, eng) { chatOpen = false }
-                    tab == 0 -> HomeScreen(st, eng) { tab = 1; chatOpen = true }
+                    tab == 0 -> HomeScreen(st, eng, { pickerOpen = true }) { tab = 1; chatOpen = true }
                     tab == 1 -> ChatListScreen(eng) { chatOpen = true }
                     tab == 2 -> TransfersScreen(eng)
                     else -> MeScreen(st)
                 }
             }
-            if (!chatOpen) BottomBar(tab) { tab = it }
+            if (!chatOpen && !pickerOpen) BottomBar(tab) { tab = it }
         }
     }
 }

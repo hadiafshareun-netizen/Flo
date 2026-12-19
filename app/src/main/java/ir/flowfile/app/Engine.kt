@@ -794,14 +794,16 @@ class Engine private constructor(private val app: Context, private val st: AppSt
         return batch
     }
 
-    fun sendFiles(uris: List<Uri>) {
+    fun sendFiles(uris: List<Uri>, names: Map<Uri, String> = emptyMap()) {
         val targets = conns.toList()
         if (targets.isEmpty()) {
             notice = T("ابتدا دو گوشی را به هم وصل کنید", "Connect two phones first")
             return
         }
         for (u in uris) {
-            val (name, size) = describe(u)
+            val d0 = describe(u)
+            val name = names[u] ?: d0.first
+            val size = d0.second
             val fid = fidGen.getAndIncrement()
             val b = batchFor()
             val items = targets.map { c ->
@@ -857,6 +859,10 @@ class Engine private constructor(private val app: Context, private val st: AppSt
     private fun describe(u: Uri): Pair<String, Long> {
         var name = "file"
         var size = -1L
+        if (u.scheme == "file") {
+            val f = java.io.File(u.path ?: "")
+            return Pair(f.name.ifBlank { name }, f.length())
+        }
         try {
             app.contentResolver.query(u, null, null, null, null)?.use { c ->
                 if (c.moveToFirst()) {
